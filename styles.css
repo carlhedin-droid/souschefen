@@ -992,3 +992,36 @@ a.howto { text-decoration: none; color: var(--ink); }
 @media (prefers-reduced-motion: reduce) { .composer .mic.on { animation: none; } }
 
 .composer .talk.on { background: var(--pandan); color: var(--pandan-ink); animation: micpulse 1.6s ease-in-out infinite; }
+
+/* Platta/laptop i liggande läge: kompakt sidhuvud så att Ingredienser och Gör så här får höjden.
+   Titel och meta på en rad, flikarna Laga/Dryck/Mer till höger, översikt och "börja i förväg" fälls ut vid behov. */
+.r-headbtn { display: none; }
+@media (max-height: 900px) {
+  .app:has(.stage.split) .topbar { padding-top: 4px; padding-bottom: 4px; gap: 8px; }
+  .app:has(.stage.split) .brand span { display: none; }
+  .app:has(.stage.split) .brand svg { width: 24px; height: 24px; }
+  .app:has(.stage.split) .nav-btn { padding: 6px 10px; font-size: 15px; }
+  .app:has(.stage.split) .nav-label { display: none; }
+  .app:has(.stage.split) .status-btn { min-height: 34px; padding-top: 4px; padding-bottom: 4px; font-size: 13.5px; }
+  .stage.split { padding-top: 10px; padding-bottom: 10px; }
+  .stage.split .rtabs { margin-bottom: 6px; }
+  .stage.split .rtab-go, .stage.split .rtab-x { min-height: 30px; padding-top: 4px; padding-bottom: 4px; font-size: 13px; }
+  .stage.split .recipe { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); column-gap: 14px; }
+  .stage.split .r-head { grid-column: 1; grid-row: 1; margin-bottom: 8px; min-width: 0; padding-right: 92px; }
+  .stage.split .r-corner { top: -4px; }
+  .stage.split .r-jump { grid-column: 2; grid-row: 1; align-self: start; margin: 0 0 8px; flex-wrap: nowrap; }
+  .stage.split .r-jump button { min-height: 32px; padding: 0 14px; font-size: 14px; }
+  .stage.split .r-split, .stage.split .r-pane { grid-column: 1 / -1; grid-row: 2; }
+  .stage.split .r-head .r-origin { display: none; }
+  .stage.split .r-head h1 { display: block; font-size: clamp(19px, 2.2vw, 26px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stage.split .r-head .r-meta { display: flex; margin: 4px 0 0; gap: 6px; font-size: 14px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
+  .stage.split .recipe:not(.head-open) .overview,
+  .stage.split .recipe:not(.head-open) .ahead,
+  .stage.split .recipe:not(.head-open) .r-head > .ov-time { display: none; }
+  .stage.split .recipe.head-open .r-intro { display: block; margin-top: 6px; font-size: 15.5px; }
+  .stage.split .r-headbtn { display: inline-flex; align-items: center; border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 999px; padding: 2px 10px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; min-height: 28px; }
+  .stage.split .r-headbtn.ahead-on { border-color: var(--kunyit, #e0a526); background: var(--kunyit-soft, #fbf0d6); }
+  .stage.split .sec-head { padding: 10px 0 6px; }
+  .stage.split .sec-head h2 { font-size: 19px; }
+  .stage.split .r-split { gap: 12px; }
+}

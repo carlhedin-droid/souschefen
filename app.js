@@ -1697,7 +1697,8 @@ function viewRecipe() {
   const back = S.current.recipeSavedId ? 'book' : S.current.suggestions ? 'suggestions' : 'home';
   const stepper = `<div class="stepper portions" role="group" aria-label="${L('Portioner', 'Servings')}"><button type="button" data-rport="-1" aria-label="${L('Färre portioner', 'Fewer servings')}">−</button><output>${n} ${L('portioner', 'servings')}</output><button type="button" data-rport="1" aria-label="${L('Fler portioner', 'More servings')}">+</button></div>`;
   syncTabs();
-  return `${recipeTabsBar(r)}<article class="recipe">
+  const hasHeadMore = !!(r.intro || r.overview?.length || r.ahead || r.activeTime);
+  return `${recipeTabsBar(r)}<article class="recipe${S.headOpen ? ' head-open' : ''}">
   <header class="r-head">
     <div class="r-corner">
       ${S.provisional === r ? '' : `<button class="icon-btn r-save${saved ? ' on' : ''}${S.current.dirty ? ' dirty' : ''}" ${!saved || S.current.dirty ? 'data-save' : 'data-rtab="more"'} aria-label="${!saved ? L('Spara i kokboken', 'Save to cookbook') : S.current.dirty ? L('Spara ändringarna', 'Save changes') : L('Sparad i kokboken – visa anteckningar', 'Saved – show notes')}" title="${!saved ? L('Spara i kokboken', 'Save to cookbook') : S.current.dirty ? L('Spara ändringarna', 'Save changes') : L('Sparad i kokboken', 'Saved in cookbook')}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3.5h11a1 1 0 0 1 1 1v16l-6.5-4.2-6.5 4.2v-16a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>`}
@@ -1713,6 +1714,7 @@ function viewRecipe() {
       ${S.provisional !== r && ('speechSynthesis' in window || 'Audio' in window) ? `<span class="listen${S.speech && S.speech.title ? ' active' : ''}" id="listenCard">${listenCardHtml()}</span>` : ''}
       ${saved?.rating ? `<span class="r-stars" aria-label="${L(`${saved.rating} av 5`, `${saved.rating} of 5`)}">${'★'.repeat(saved.rating)}</span>` : ''}
       ${saved && !S.current.dirty ? `<span class="r-saved">${L('I kokboken', 'In cookbook')}</span>` : ''}
+      ${hasHeadMore ? `<button type="button" class="r-headbtn${r.ahead ? ' ahead-on' : ''}" data-headtoggle aria-expanded="${!!S.headOpen}">${S.headOpen ? L('Dölj översikt ▴', 'Hide overview ▴') : r.ahead ? L('Börja i förväg ▾', 'Start ahead ▾') : L('Översikt ▾', 'Overview ▾')}</button>` : ''}
     </div>
     ${S.updating ? `<div class="r-updating" aria-live="polite">${potSvg()}<span>${esc(S.updating)}</span></div>` : ''}
     ${S.healthOpen && r.health?.why ? `<p class="r-health-why">${esc(r.health.why)}</p>` : ''}
@@ -2843,6 +2845,7 @@ $('#stage').addEventListener('click', async e => {
     send(L(`Byt ${ing.name} mot ${to} i receptet. Justera bara de steg som berörs, behåll resten ordagrant och skicka HELA receptet i "recipe".`, `Swap ${ing.name} for ${to} in the recipe. Adjust only the steps affected, keep the rest word for word and send the WHOLE recipe in "recipe".`), null, { display: L(`Byt ${ing.name} mot ${w.name}`, `Swap ${ing.name} for ${w.name}`), inPlace: L(`Byter ${ing.name} mot ${w.name}…`, `Swapping ${ing.name} for ${w.name}…`) });
     return;
   }
+  if (t.closest('[data-headtoggle]')) { S.headOpen = !S.headOpen; keepScroll(renderStage); return; }
   if (t.closest('[data-hideopt]')) { S.hideOptional = !S.hideOptional; keepScroll(renderStage); return; }
   const sv = t.closest('[data-serve]');
   if (sv) { const r = S.current.recipe, x = r.serveWith?.[+sv.dataset.serve]; if (x) send(L(`Ge mig det kompletta receptet på ${x.name} som tillbehör till ${r.title}, för samma antal portioner.`, `Give me the complete recipe for ${x.name} as a side for ${r.title}, for the same number of servings.`), null, { flow: true, newDish: true }); return; }
