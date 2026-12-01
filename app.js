@@ -846,7 +846,10 @@ ${clockText()}
 ## DET SOM VISAS PÅ SKÄRMEN
 ${onScreen}
 
-${opts.light ? LIGHT_RULES + L('', '\n- LANGUAGE: Answer in English.') : langRule()}`;
+${opts.light ? LIGHT_RULES + L('', '\n- LANGUAGE: Answer in English.') : langRule()}${opts.voice ? `
+
+## SAMTAL MED RÖST
+Vi pratar med dig i köket och "reply" läses upp med röst. Svara som i ett samtal: 1–3 korta, naturliga meningar, det viktigaste först. Ingen markdown, inga listor, inga rubriker eller emojis. Skriv tal: "två deciliter", "180 grader", "ungefär fem minuter". Ställ bara en motfråga om du verkligen behöver. Ändras receptet: säg kort vad du ändrat.` : ''}`;
 }
 function breadText(P) {
   const lab = (opts, k) => (opts.find(x => x[0] === k) || [, ''])[1];
@@ -1310,7 +1313,7 @@ async function send(text, image, opts = {}) {
     // Ändring av receptet som visas (chatten, byten och kockens noter): låg temperatur så att resten av receptet står kvar
     const edit = !light && S.route.view === 'recipe' && !!S.current.recipe && !opts.newDish && S.current.recipe !== S.provisional && !/https?:\/\//.test(text);
     const kind = light ? 'chatt' : edit && !flow ? 'ändring' : opts.fast ? 'förslag' : 'recept';
-    const raw = await callModel(showProgress, { light, fast: light || !!opts.fast, kind, edit });
+    const raw = await callModel(showProgress, { light, fast: light || !!opts.fast, kind, edit, voice: !flow && Talk.on() });
     const o = parseReply(raw);
     const msg = { role: 'assistant', text: o.reply || '', at: now() };
     const linkInMsg = (text.match(/https?:\/\/[^\s]+/) || [])[0];
@@ -1450,6 +1453,7 @@ const Talk = (() => {
     document.getElementById('app').dataset.talk = talking ? (speaking ? 'speaking' : S.busy ? 'thinking' : follow() ? 'follow' : 'wake') : '';
     if (pill) {
       pill.hidden = !talking;
+      pill.querySelector('b').textContent = speaking ? L('Avbryt', 'Interrupt') : L('Avsluta', 'End');
       pill.querySelector('span').textContent = speaking ? L('Souschefen pratar…', 'The sous-chef is talking…') : S.busy ? L('Souschefen tänker…', 'The sous-chef is thinking…') : follow() ? L('Lyssnar – prata nu', 'Listening – speak now') : L('Säg ”Kocken …” när du vill fråga', 'Say "Chef …" to ask');
     }
   };
@@ -1460,7 +1464,7 @@ const Talk = (() => {
     } catch { wl = null; }
   }
   function end(msg) {
-    talking = false; speaking = false; followUntil = 0;
+    talking = false; speaking = false; followUntil = 0; hush();
     try { speechSynthesis.cancel(); } catch { }
     stop(false); keepAwake(false); ui();
     if (msg) toast(msg, 2500);
@@ -1517,31 +1521,71 @@ const Talk = (() => {
     if (!talking) quiet = setTimeout(() => stop(true), 8000);   // inget sagt alls
     ui();
   }
-  // Läs upp svaret med enhetens röst, sedan lyssna igen – utan "Kocken" en stund för följdfrågor
-  function reply(text) {
-    if (!talking) return;
-    const plain = String(text || '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*_#>`|]/g, '').replace(/\n+/g, '. ').replace(/\s+/g, ' ').trim();
-    const after = () => { speaking = false; followUntil = Date.now() + FOLLOW_MS; lastHeard = Date.now(); ui(); if (talking) setTimeout(listen, 250); };
-    if (!plain) { after(); return; }
-    try {
-      stop(false); speechSynthesis.cancel(); speaking = true;
-      const u = new SpeechSynthesisUtterance(plain), v = pickVoice();
-      if (v) u.voice = v; u.lang = v?.lang || (S.settings.lang === 'en' ? 'en-GB' : 'sv-SE'); u.rate = 1.05;
-      u.onend = after; u.onerror = after;
-      speechSynthesis.speak(u); ui();
-    } catch { after(); }
+  // Läs upp svaret – Googles AI-röst (samma som Lyssna) när den fungerar, annars enhetens röst. Sedan lyssna igen,
+  // utan "Kocken" en stund för följdfrågor. Första meningen skapas för sig så att rösten kommer igång fort.
+  const player = new Audio(); let playId = 0;
+  const plainText = t => String(t || '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*_#>`|]/g, '').replace(/^\s*[-•]\s+/gm, '').replace(/\n+/g, '. ').replace(/\.\s*\./g, '.').replace(/\s+/g, ' ').trim();
+  function splitFirst(t) {
+    const m = t.match(/^(.{20,180}?[.!?])\s+(.+)$/);
+    return m ? [m[1], m[2]] : [t];
   }
+  function deviceSay(text, done) {
+    try {
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text), v = pickVoice();
+      if (v) u.voice = v; u.lang = v?.lang || (S.settings.lang === 'en' ? 'en-GB' : 'sv-SE'); u.rate = 1.05;
+      u.onend = done; u.onerror = done;
+      speechSynthesis.speak(u);
+    } catch { done(); }
+  }
+  const playBlob = (blob, id) => new Promise(ok => {
+    if (id !== playId) { ok(false); return; }
+    const url = URL.createObjectURL(blob);
+    const fin = r => { player.onended = player.onerror = null; URL.revokeObjectURL(url); ok(r); };
+    player.onended = () => fin(true); player.onerror = () => fin(false);
+    player.src = url; player.play().catch(() => fin(false));
+  });
+  const withTimeout = (p, ms) => Promise.race([p, new Promise((_, bad) => setTimeout(() => bad(new Error('timeout')), ms))]);
+  async function aiSay(text, id) {
+    const parts = splitFirst(text), voice = aiVoice();
+    const jobs = parts.map(t => ttsAudio(t, voice));   // båda delarna skapas samtidigt
+    jobs.forEach(j => j.catch(() => { }));
+    for (const job of jobs) {
+      if (id !== playId) return true;
+      const blob = await withTimeout(job, 8000);
+      if (!(await playBlob(blob, id))) throw new Error('play');
+    }
+    return true;
+  }
+  async function reply(text) {
+    if (!talking) return;
+    const plain = plainText(text), id = ++playId;
+    const after = () => { if (id !== playId) return; speaking = false; followUntil = Date.now() + FOLLOW_MS; lastHeard = Date.now(); ui(); if (talking) setTimeout(listen, 250); };
+    if (!plain) { after(); return; }
+    stop(false); try { speechSynthesis.cancel(); } catch { } speaking = true; ui();
+    if (voiceMode() === 'ai' && !S.ttsFailed) {
+      try { await aiSay(plain, id); after(); return; }
+      catch (e) { if (id !== playId || !talking) return; if (e.message !== 'timeout' && e.message !== 'play') S.ttsFailed = e.message || String(e); console.warn('Samtal: AI-röst', e); }
+    }
+    deviceSay(plain, after);
+  }
+  const hush = () => { playId++; try { player.pause(); } catch { } };
   mic.addEventListener('click', () => { if (talking) { end(); return; } if (cur) stop(true); else listen(); });
   const toggle = () => {
     if (talking) { end(L('Samtalet avslutat.', 'Conversation ended.')); return; }
     talking = true; followUntil = Date.now() + FOLLOW_MS; lastHeard = Date.now();
     try { speechSynthesis.speak(new SpeechSynthesisUtterance('')); } catch { }   // låser upp uppläsning i Safari
+    try { player.src = SILENT_WAV; player.play().catch(() => { }); } catch { }   // låser upp ljudspelaren
     stop(false); keepAwake(true);
     toast(L('Samtal på. Fråga nu – senare börjar du med ”Kocken …”.', 'Conversation on. Ask now – later, start with "Chef …".'), 3500);
     listen();
   };
   talkBtn?.addEventListener('click', toggle);
-  pill?.addEventListener('click', () => end(L('Samtalet avslutat.', 'Conversation ended.')));
+  // Pillret: avbryt uppläsningen och fråga direkt, eller avsluta samtalet
+  pill?.addEventListener('click', () => {
+    if (speaking) { hush(); try { speechSynthesis.cancel(); } catch { } speaking = false; followUntil = Date.now() + FOLLOW_MS; ui(); listen(); return; }
+    end(L('Samtalet avslutat.', 'Conversation ended.'));
+  });
   document.addEventListener('visibilitychange', () => { if (talking && document.visibilityState === 'visible') { keepAwake(true); if (!cur && !speaking) listen(); } });
   return { on: () => talking, reply, ui };
 })();
