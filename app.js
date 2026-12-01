@@ -174,7 +174,7 @@ LÄGE 2 – RECEPT (vald rätt, länk eller inklistrat recept, eller ändring)
 - Hälsa: följ hälsomålet. Bedöm rätten mot HÄLSOMÅLET i INSTÄLLNINGAR i "health": "rating" är "bra", "neutral" eller "mindre bra", och "why" är en kort mening om varför (t.ex. "Mycket protein och grönt, måttligt med fett"). Inga siffror. Finns inget hälsomål: health = null. Lättare byten och tips skrivs som kockens noter vid rätt ingrediens eller steg (de fylls i separat).
 - RENSKRIVNING (länk eller inklistrat recept): återge originalet troget – samma råvaror, mängder, tekniker och ordning. Ändra bara det som gör receptet lättare att följa: metriska mått, skalning till våra portioner, mängder utskrivna i stegen, tydligare och kortare steg, värme och klar-tecken där originalet är otydligt. Egna förbättringar och anpassningar efter våra inställningar läggs i kockens noter och de extra delarna (byten, om det går fel, servera med, förvaring), som fylls i separat – inte i själva receptet. Undantag: krockar något med ALLERGIER OCH ÄTER INTE, byt ut det och säg det i reply. Sätt "source" till länken. Säg i reply kort varifrån receptet kommer och vad du justerat.
 - Kunde du inte läsa länken (sidan saknas, kräver inloggning eller innehåller inget recept): hitta INTE på ett recept. Säg det i reply, sätt recipe till null och be oss klistra in receptets text.
-- Ändring: skicka hela receptet, behåll ingrediens-id och portioner om inget annat sägs.
+- Ändring: utgå från receptet under DET SOM VISAS PÅ SKÄRMEN och ändra BARA det vi ber om, plus det som måste följa med (mängder och steg som berörs). Allt annat – titel, intro, ingredienser, id, mängder, ordning, stegens rubriker och text – kopieras ordagrant. Skriv aldrig om receptet från grunden och byt aldrig rätt. Behåll titeln om inte ändringen gör den direkt fel (t.ex. vegetarisk version). Behåll ingrediens-id och portioner om inget annat sägs.
 
 LÄGE 3 – INSPIRATION (råvaror, foto eller önskemål)
 - 5–8 förslag, vart och ett med kort "varför den passar oss" – koppla gärna till kokboken, betygen och smakminnet.
@@ -636,6 +636,16 @@ function recipeTabsBar(r) {
   return `<nav class="rtabs" aria-label="${L('Öppna recept', 'Open recipes')}">${S.tabs.map(t => { const k = recipeKey(t.recipe), on = k === cur;
     return `<span class="rtab${on ? ' on' : ''}"><button type="button" class="rtab-go" data-rtabsw="${esc(k)}" aria-current="${on}" title="${esc(t.recipe.title)}">${esc(t.recipe.title)}</button><button type="button" class="rtab-x" data-rtabx="${esc(k)}" aria-label="${L(`Stäng ${esc(t.recipe.title)}`, `Close ${esc(t.recipe.title)}`)}">×</button></span>`; }).join('')}</nav>`;
 }
+// En ändring som byter receptets titel är fortfarande samma rätt: flytta fliken, Senaste och valda portioner till nya titeln
+function renameDish(from, to) {
+  const oldKey = recipeKey(from), newKey = recipeKey(to);
+  S.tabs = S.tabs.filter(t => recipeKey(t.recipe) !== newKey || recipeKey(t.recipe) === oldKey);
+  const tab = S.tabs.find(t => recipeKey(t.recipe) === oldKey);
+  if (tab) { tab.recipe = to; tab.key = newKey; saveTabs(); }
+  S.data.history = (S.data.history || []).filter(h => recipeKey(h.recipe) !== oldKey);
+  if (S.portions && S.portions.title === from.title) S.portions = { ...S.portions, title: to.title };
+  if (S.rTabKey === from.title) S.rTabKey = to.title;
+}
 function addHistory(r, savedId) {
   if (!r) return;
   const key = recipeKey(r);
@@ -907,7 +917,7 @@ async function callModel(onProgress = () => {}, opts = {}) {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01',
                  'anthropic-dangerous-direct-browser-access': 'true' },
-      body: JSON.stringify({ model: S.settings.claudeModel || DEFAULT_MODELS.claude, max_tokens: 8000, system: sys,
+      body: JSON.stringify({ model: S.settings.claudeModel || DEFAULT_MODELS.claude, max_tokens: 8000, temperature: opts.edit ? 0.2 : 0.8, system: sys,
         messages: mergeRoles(msgs).map(m => ({ role: m.role, content: [
           ...(m.image ? [{ type: 'image', source: { type: 'base64', media_type: m.image.mime, data: m.image.data } }] : []),
           { type: 'text', text: m.text } ] })) }),
@@ -928,7 +938,7 @@ async function callModel(onProgress = () => {}, opts = {}) {
     systemInstruction: { parts: [{ text: sys }] },
     contents: mergeRoles(msgs).map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [
       ...(m.image ? [{ inlineData: { mimeType: m.image.mime, data: m.image.data } }] : []), { text: m.text } ] })),
-    generationConfig: { ...(useTool ? {} : { responseMimeType: 'application/json', responseSchema: schema }), temperature: 0.8, ...(thinking ? { thinkingConfig: { thinkingLevel: thinking } } : {}) },
+    generationConfig: { ...(useTool ? {} : { responseMimeType: 'application/json', responseSchema: schema }), temperature: opts.edit ? 0.2 : 0.8, ...(thinking ? { thinkingConfig: { thinkingLevel: thinking } } : {}) },
   });
   // Prova vald modell först, sedan reservmodeller om den inte finns/inte ingår i gratisnivån
   const models = [...new Set([...(opts.fast && !useTool ? FAST_MODELS : []), S.settings.geminiModel || DEFAULT_MODELS.gemini, ...GEMINI_FALLBACKS])];
@@ -1297,8 +1307,10 @@ async function send(text, image, opts = {}) {
     // Enkla frågor om receptet som visas: kort instruktion och litet svarsformat (C) med snabb modell (D)
     const light = !flow && !image && !opts.display && !opts.enrich && S.route.view === 'recipe' && !!S.current.recipe
       && (!CHANGE_RE.test(text) || SHOP_RE.test(text)) && !/https?:\/\//.test(text);
-    const kind = light ? 'chatt' : S.route.view === 'recipe' && !opts.newDish && !flow ? 'ändring' : opts.fast ? 'förslag' : 'recept';
-    const raw = await callModel(showProgress, { light, fast: light || !!opts.fast, kind });
+    // Ändring av receptet som visas (chatten, byten och kockens noter): låg temperatur så att resten av receptet står kvar
+    const edit = !light && S.route.view === 'recipe' && !!S.current.recipe && !opts.newDish && S.current.recipe !== S.provisional && !/https?:\/\//.test(text);
+    const kind = light ? 'chatt' : edit && !flow ? 'ändring' : opts.fast ? 'förslag' : 'recept';
+    const raw = await callModel(showProgress, { light, fast: light || !!opts.fast, kind, edit });
     const o = parseReply(raw);
     const msg = { role: 'assistant', text: o.reply || '', at: now() };
     const linkInMsg = (text.match(/https?:\/\/[^\s]+/) || [])[0];
@@ -1317,6 +1329,7 @@ async function send(text, image, opts = {}) {
       const sameDish = S.route.view === 'recipe' && !opts.newDish && S.current.recipe && !wasProv;
       const prevRecipe = sameDish ? S.current.recipe : null;
       if (prevRecipe) carryExtras(prevRecipe, recipe);  // behåll tillbehör, dryck m.m. tills nya hämtats
+      if (prevRecipe && recipeKey(prevRecipe) !== recipeKey(recipe)) renameDish(prevRecipe, recipe);
       S.current.recipe = recipe; S.current.recipeSavedId = keepId; S.current.dirty = !!keepId;
       S.openSwap = null;
       if (wasProv) { S.provisional = null; S.rTabKey = recipe.title; }  // bockade ingredienser och vald flik behålls
@@ -1535,7 +1548,7 @@ $('#chatLog').addEventListener('click', e => {
   const ap = e.target.closest('[data-apply]');
   const rt = e.target.closest('[data-retry]');
   if (rt) { const m = S.chat[+rt.dataset.retry]; if (m) m.cut = false; send(L('Ditt förra svar bröts av mitt i. Skriv hela svaret igen.', 'Your last answer was cut off. Write the whole answer again.'), null, { display: L('↻ Försök igen', '↻ Try again') }); return; }
-  if (ap) { const m = S.chat[+ap.dataset.apply]; if (m) { m.applied = true; } send(L('Ja, uppdatera receptet enligt ditt senaste svar. Skicka HELA det ändrade receptet i "recipe" (alla ingredienser och alla steg).', 'Yes, update the recipe according to your last answer. Send the WHOLE changed recipe in "recipe" (all ingredients and all steps).'), null, { display: L('✓ Uppdatera receptet', '✓ Update recipe') }); return; }
+  if (ap) { const m = S.chat[+ap.dataset.apply]; if (m) { m.applied = true; } send(L('Ja, uppdatera receptet enligt ditt senaste svar. Ändra bara det, behåll allt annat ordagrant och skicka HELA receptet i "recipe" (alla ingredienser och alla steg).', 'Yes, update the recipe according to your last answer. Change only that, keep everything else word for word and send the WHOLE recipe in "recipe" (all ingredients and all steps).'), null, { display: L('✓ Uppdatera receptet', '✓ Update recipe') }); return; }
   const na = e.target.closest('[data-noapply]');
   if (na) { const m = S.chat[+na.dataset.noapply]; if (m) m.applied = true; saveChat(); renderChat(); }
 });
@@ -2818,7 +2831,7 @@ $('#stage').addEventListener('click', async e => {
   const nr = t.closest('[data-noteref]');
   if (nr) { e.preventDefault(); e.stopPropagation(); const key = nr.dataset.noteref + '|' + nr.dataset.where; S.openNote = S.openNote === key ? null : key; keepScroll(renderStage); return; }
   const nsw = t.closest('[data-noteswitch]');
-  if (nsw) { const n = S.current.recipe?.notes?.[+nsw.dataset.noteswitch]; if (n) { S.openNote = null; send(L(`Ändra receptet enligt kockens not "${n.title}": byt till ${n.switchTo}. Justera mängder och steg efter det och skicka HELA receptet i "recipe".`, `Change the recipe according to the chef's note "${n.title}": switch to ${n.switchTo}. Adjust amounts and steps and send the WHOLE recipe in "recipe".`), null, { display: L(`Byt till ${n.switchTo}`, `Switch to ${n.switchTo}`), inPlace: L(`Byter till ${n.switchTo}…`, `Switching to ${n.switchTo}…`) }); } return; }
+  if (nsw) { const n = S.current.recipe?.notes?.[+nsw.dataset.noteswitch]; if (n) { S.openNote = null; send(L(`Ändra receptet enligt kockens not "${n.title}": byt till ${n.switchTo}. Justera bara de mängder och steg som berörs, behåll resten ordagrant och skicka HELA receptet i "recipe".`, `Change the recipe according to the chef's note "${n.title}": switch to ${n.switchTo}. Adjust only the amounts and steps affected, keep the rest word for word and send the WHOLE recipe in "recipe".`), null, { display: L(`Byt till ${n.switchTo}`, `Switch to ${n.switchTo}`), inPlace: L(`Byter till ${n.switchTo}…`, `Switching to ${n.switchTo}…`) }); } return; }
   if (t.closest('.note-pop')) return;
   const so = t.closest('[data-swapopen]');
   if (so) { e.preventDefault(); S.openSwap = S.openSwap === so.dataset.swapopen ? null : so.dataset.swapopen; keepScroll(renderStage); return; }
@@ -2827,7 +2840,7 @@ $('#stage').addEventListener('click', async e => {
     const r = S.current.recipe, ing = r.ingredients.find(x => x.id === sw.dataset.swap), w = ing?.swaps?.[+sw.dataset.k]; if (!w) return;
     S.openSwap = null;
     const to = `${w.amount ? w.amount + ' ' : ''}${w.name}`;
-    send(L(`Byt ${ing.name} mot ${to} i receptet. Justera stegen efter det och skicka HELA receptet i "recipe".`, `Swap ${ing.name} for ${to} in the recipe. Adjust the steps to match and send the WHOLE recipe in "recipe".`), null, { display: L(`Byt ${ing.name} mot ${w.name}`, `Swap ${ing.name} for ${w.name}`), inPlace: L(`Byter ${ing.name} mot ${w.name}…`, `Swapping ${ing.name} for ${w.name}…`) });
+    send(L(`Byt ${ing.name} mot ${to} i receptet. Justera bara de steg som berörs, behåll resten ordagrant och skicka HELA receptet i "recipe".`, `Swap ${ing.name} for ${to} in the recipe. Adjust only the steps affected, keep the rest word for word and send the WHOLE recipe in "recipe".`), null, { display: L(`Byt ${ing.name} mot ${w.name}`, `Swap ${ing.name} for ${w.name}`), inPlace: L(`Byter ${ing.name} mot ${w.name}…`, `Swapping ${ing.name} for ${w.name}…`) });
     return;
   }
   if (t.closest('[data-hideopt]')) { S.hideOptional = !S.hideOptional; keepScroll(renderStage); return; }
