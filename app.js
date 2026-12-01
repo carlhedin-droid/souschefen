@@ -1301,7 +1301,7 @@ async function send(text, image, opts = {}) {
   const userMsg = { role: 'user', text: text || L('Vad kan jag laga av det här?', 'What can I cook with this?'), image, at: now(), hidden: flow, ...(opts.display ? { display: opts.display } : {}) };
   S.chat.push(userMsg);
   if (opts.inPlace) { S.updating = opts.inPlace; if (S.route.view === 'recipe') keepScroll(renderStage); }
-  S.busy = flow ? 'flow' : 'chat'; S.partialSugg = null; S.partialRecipe = null; saveChat(); renderChat(true);
+  S.busy = flow ? 'flow' : 'chat'; S.partialSugg = null; S.partialRecipe = null; saveChat(); renderChat(true); Talk.ui?.();
   if (S.route.view === 'home' || S.route.view === 'suggestions') renderStage();
   try {
     // Enkla frågor om receptet som visas: kort instruktion och litet svarsformat (C) med snabb modell (D)
@@ -1429,68 +1429,121 @@ $('#composer').addEventListener('submit', e => {
 });
 /* ---------- Prata i chatten och samtalsläge ----------
    Mikrofonen: säg en fråga, den skickas när man slutat prata.
-   Samtal (hörlurarna): souschefen läser upp svaret och lyssnar sedan igen, tills man trycker igen eller är tyst. */
+   Samtal (hörlurarna): löpande dialog. Souschefen läser upp svaret och lyssnar sedan hela tiden.
+   Direkt efter ett svar kan man prata fritt (följdfråga); annars börjar man med "Kocken …" så att
+   vanligt prat i köket inte skickas. Avslutas med knappen, "avsluta samtalet" eller efter 30 min tystnad. */
 const Talk = (() => {
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition, mic = $('#chatMic'), talkBtn = $('#chatTalk');
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition, mic = $('#chatMic'), talkBtn = $('#chatTalk'), pill = $('#talkPill');
   if (!SR || !mic) return { on: () => false, reply() {} };
   mic.hidden = false; if (talkBtn && 'speechSynthesis' in window) talkBtn.hidden = false;
-  let cur = null, talking = false;
+  const FOLLOW_MS = 20000, IDLE_MS = 30 * 60000;
+  const WAKE_RE = /^\s*(?:hej|hallå|okej|ok|hey|hi)?[\s,]*(?:sous[\s-]?chef(?:en)?|kock(?:en)?|chef(?:en)?)\b[\s,.!?:]*/i;
+  const STOP_RE = /^\s*(?:(?:kock(?:en)?|sous[\s-]?chef(?:en)?)[\s,]*)?(?:avsluta(?: samtalet)?|sluta lyssna|tack(?:,)? det var allt|hej då|stop listening|end (?:the )?conversation|that'?s all)[\s.!]*$/i;
+  let cur = null, talking = false, speaking = false, followUntil = 0, lastHeard = 0, wl = null;
   const inp = $('#chatInput'), ph0 = inp.placeholder;
+  const follow = () => Date.now() < followUntil;
   const stop = send => { if (!cur) return; cur.send = send; try { cur.rec.stop(); } catch { cur.end(); } };
   const ui = () => {
     mic.classList.toggle('on', !!cur && !talking); mic.setAttribute('aria-pressed', String(!!cur && !talking));
     talkBtn?.classList.toggle('on', talking); talkBtn?.setAttribute('aria-pressed', String(talking));
-    inp.placeholder = cur ? L('Lyssnar… prata nu', 'Listening… speak now') : talking ? L('Souschefen svarar…', 'The sous-chef is answering…') : ph0;
+    inp.placeholder = talking ? (speaking ? L('Souschefen svarar…', 'The sous-chef is answering…') : follow() ? L('Lyssnar – prata nu', 'Listening – speak now') : L('Säg ”Kocken …”', 'Say "Chef …"')) : cur ? L('Lyssnar… prata nu', 'Listening… speak now') : ph0;
+    document.getElementById('app').dataset.talk = talking ? (speaking ? 'speaking' : S.busy ? 'thinking' : follow() ? 'follow' : 'wake') : '';
+    if (pill) {
+      pill.hidden = !talking;
+      pill.querySelector('span').textContent = speaking ? L('Souschefen pratar…', 'The sous-chef is talking…') : S.busy ? L('Souschefen tänker…', 'The sous-chef is thinking…') : follow() ? L('Lyssnar – prata nu', 'Listening – speak now') : L('Säg ”Kocken …” när du vill fråga', 'Say "Chef …" to ask');
+    }
   };
+  async function keepAwake(on) {
+    try {
+      if (on && !wl && 'wakeLock' in navigator) { wl = await navigator.wakeLock.request('screen'); wl.addEventListener('release', () => { wl = null; }); }
+      else if (!on && wl) { await wl.release(); wl = null; }
+    } catch { wl = null; }
+  }
+  function end(msg) {
+    talking = false; speaking = false; followUntil = 0;
+    try { speechSynthesis.cancel(); } catch { }
+    stop(false); keepAwake(false); ui();
+    if (msg) toast(msg, 2500);
+  }
   function listen() {
-    if (cur) return;
-    const before = inp.value.trim(), rec = new SR(); let heard = false, quiet;
+    if (cur || speaking) return;
+    if (talking && S.busy) return;  // väntar på svaret, lyssnar igen efter uppläsningen
+    const before = talking ? '' : inp.value.trim(), rec = new SR(); let heard = false, accepted = '', quiet;
     const st = cur = { rec, send: true };
     rec.lang = S.settings.lang === 'en' ? 'en-GB' : 'sv-SE'; rec.interimResults = true; rec.continuous = true;
     st.end = () => {
       if (cur !== st) return; cur = null; clearTimeout(quiet);
-      const text = inp.value.trim();
-      if (st.send && heard && text && text !== before) $('#composer').requestSubmit();
-      else if (talking && !heard) { talking = false; toast(L('Samtalet avslutat.', 'Conversation ended.'), 2000); }
+      if (!talking) {
+        const text = inp.value.trim();
+        if (st.send && heard && text && text !== before) $('#composer').requestSubmit();
+        ui(); return;
+      }
+      // Samtalsläge
+      if (st.send && accepted) {
+        if (STOP_RE.test(accepted)) { inp.value = ''; autoGrow(inp); end(L('Samtalet avslutat.', 'Conversation ended.')); return; }
+        followUntil = 0; inp.value = accepted; autoGrow(inp); ui();
+        $('#composer').requestSubmit();
+        return;
+      }
+      if (heard) lastHeard = Date.now();
+      if (Date.now() - lastHeard > IDLE_MS) { end(L('Samtalet avslutades efter en lång stund utan frågor.', 'The conversation ended after a long quiet spell.')); return; }
       ui();
+      setTimeout(() => { if (talking) listen(); }, 300);  // lyssna vidare
     };
     rec.onresult = ev => {
       let txt = '';
-      for (let k = 0; k < ev.results.length; k++) txt += ev.results[k][0].transcript + (ev.results[k].isFinal ? ' ' : '');
-      heard = true; inp.value = [before, txt.replace(/\s+/g, ' ').trim()].filter(Boolean).join(' '); autoGrow(inp);
+      for (let k = 0; k < ev.results.length; k++) txt += ev.results[k][0].transcript + ' ';
+      txt = txt.replace(/\s+/g, ' ').trim();
+      heard = true; lastHeard = Date.now();
+      if (talking) {
+        // Utan "Kocken …" räknas det bara direkt efter ett svar
+        const woke = WAKE_RE.test(txt);
+        accepted = woke ? txt.replace(WAKE_RE, '').trim() : follow() || STOP_RE.test(txt) ? txt : '';
+        if (accepted) { followUntil = Math.max(followUntil, Date.now() + 4000); inp.value = accepted; autoGrow(inp); }
+        else if (woke) { followUntil = Date.now() + 8000; }  // bara "Kocken" – vänta på frågan
+        ui();
+        clearTimeout(quiet); quiet = setTimeout(() => stop(true), accepted ? 1800 : 1200);
+        return;
+      }
+      inp.value = [before, txt].filter(Boolean).join(' '); autoGrow(inp);
       clearTimeout(quiet); quiet = setTimeout(() => stop(true), 1800);   // tyst en stund = klart, skicka
     };
     rec.onerror = ev => {
-      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') { talking = false; toast(L('Mikrofonen är blockerad – tillåt den i webbläsarens inställningar.', 'The microphone is blocked – allow it in the browser settings.'), 4000); }
-      else if (!['no-speech', 'aborted'].includes(ev.error)) toast(L('Kunde inte höra – försök igen.', 'Could not hear – try again.'), 2500);
+      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') { end(); toast(L('Mikrofonen är blockerad – tillåt den i webbläsarens inställningar.', 'The microphone is blocked – allow it in the browser settings.'), 4000); }
+      else if (!talking && !['no-speech', 'aborted'].includes(ev.error)) toast(L('Kunde inte höra – försök igen.', 'Could not hear – try again.'), 2500);
     };
     rec.onend = () => st.end();
-    try { rec.start(); } catch { cur = null; return; }
-    quiet = setTimeout(() => stop(true), talking ? 10000 : 8000);   // inget sagt alls
+    try { rec.start(); } catch { cur = null; if (talking) setTimeout(() => { if (talking) listen(); }, 1000); return; }
+    if (!talking) quiet = setTimeout(() => stop(true), 8000);   // inget sagt alls
     ui();
   }
-  // Läs upp svaret med enhetens röst (snabbt), sedan lyssna igen
+  // Läs upp svaret med enhetens röst, sedan lyssna igen – utan "Kocken" en stund för följdfrågor
   function reply(text) {
     if (!talking) return;
     const plain = String(text || '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*_#>`|]/g, '').replace(/\n+/g, '. ').replace(/\s+/g, ' ').trim();
-    if (!plain) { listen(); return; }
+    const after = () => { speaking = false; followUntil = Date.now() + FOLLOW_MS; lastHeard = Date.now(); ui(); if (talking) setTimeout(listen, 250); };
+    if (!plain) { after(); return; }
     try {
-      speechSynthesis.cancel();
+      stop(false); speechSynthesis.cancel(); speaking = true;
       const u = new SpeechSynthesisUtterance(plain), v = pickVoice();
       if (v) u.voice = v; u.lang = v?.lang || (S.settings.lang === 'en' ? 'en-GB' : 'sv-SE'); u.rate = 1.05;
-      u.onend = () => { if (talking) setTimeout(listen, 250); };
-      u.onerror = () => { if (talking) listen(); };
+      u.onend = after; u.onerror = after;
       speechSynthesis.speak(u); ui();
-    } catch { listen(); }
+    } catch { after(); }
   }
-  mic.addEventListener('click', () => { if (cur) stop(true); else { talking = false; listen(); } });
-  talkBtn?.addEventListener('click', () => {
-    if (talking) { talking = false; try { speechSynthesis.cancel(); } catch { } stop(false); ui(); return; }
-    talking = true;
+  mic.addEventListener('click', () => { if (talking) { end(); return; } if (cur) stop(true); else listen(); });
+  const toggle = () => {
+    if (talking) { end(L('Samtalet avslutat.', 'Conversation ended.')); return; }
+    talking = true; followUntil = Date.now() + FOLLOW_MS; lastHeard = Date.now();
     try { speechSynthesis.speak(new SpeechSynthesisUtterance('')); } catch { }   // låser upp uppläsning i Safari
-    stop(false); listen();
-  });
-  return { on: () => talking, reply };
+    stop(false); keepAwake(true);
+    toast(L('Samtal på. Fråga nu – senare börjar du med ”Kocken …”.', 'Conversation on. Ask now – later, start with "Chef …".'), 3500);
+    listen();
+  };
+  talkBtn?.addEventListener('click', toggle);
+  pill?.addEventListener('click', () => end(L('Samtalet avslutat.', 'Conversation ended.')));
+  document.addEventListener('visibilitychange', () => { if (talking && document.visibilityState === 'visible') { keepAwake(true); if (!cur && !speaking) listen(); } });
+  return { on: () => talking, reply, ui };
 })();
 $('#chatInput').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && window.matchMedia('(pointer: fine)').matches) { e.preventDefault(); $('#composer').requestSubmit(); }

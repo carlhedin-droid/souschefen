@@ -1025,3 +1025,16 @@ a.howto { text-decoration: none; color: var(--ink); }
   .stage.split .sec-head h2 { font-size: 19px; }
   .stage.split .r-split { gap: 12px; }
 }
+
+/* Samtalsläge: synlig överallt, även när chatten är stängd */
+.talk-pill { position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 60;
+  display: inline-flex; align-items: center; gap: 10px; border: 0; border-radius: 999px; padding: 10px 10px 10px 16px;
+  background: var(--pandan); color: var(--pandan-ink); font: inherit; font-size: 15px; font-weight: 700; box-shadow: 0 6px 20px rgba(0,0,0,.18); cursor: pointer; max-width: calc(100vw - 32px); }
+.talk-pill[hidden] { display: none; }
+.talk-pill span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.talk-pill b { background: rgba(255,255,255,.2); border-radius: 999px; padding: 4px 12px; font-size: 13.5px; }
+.talk-pill i { width: 10px; height: 10px; border-radius: 50%; background: #fff; opacity: .5; flex: none; }
+.app[data-talk="follow"] ~ .talk-pill i { opacity: 1; animation: pulse 1s ease-in-out infinite; }
+.app[data-talk="speaking"] ~ .talk-pill i, .app[data-talk="thinking"] ~ .talk-pill i { opacity: 1; background: var(--kunyit, #e0a526); animation: pulse .8s ease-in-out infinite; }
+.app[data-chat="open"] ~ .talk-pill { left: calc((100vw - var(--chat-w)) / 2); }
+@media (max-width: 760px) { .app[data-chat="open"] ~ .talk-pill { left: 50%; bottom: auto; top: calc(8px + env(safe-area-inset-top)); } }
