@@ -1038,3 +1038,10 @@ a.howto { text-decoration: none; color: var(--ink); }
 .app[data-talk="speaking"] ~ .talk-pill i, .app[data-talk="thinking"] ~ .talk-pill i { opacity: 1; background: var(--kunyit, #e0a526); animation: pulse .8s ease-in-out infinite; }
 .app[data-chat="open"] ~ .talk-pill { left: calc((100vw - var(--chat-w)) / 2); }
 @media (max-width: 760px) { .app[data-chat="open"] ~ .talk-pill { left: 50%; bottom: auto; top: calc(8px + env(safe-area-inset-top)); } }
+
+/* Toggeln Förslag / Recept direkt på startsidan */
+.asker-row .ask-mode { margin-left: auto; }
+.asker-row .ask-mode button { padding: 7px 13px; font-size: 15px; }
+.asker-row .ask-mode + .btn { margin-left: 0; }
+.ask-mode[hidden] { display: none; }
+@media (max-width: 520px) { .asker-row .ask-mode { order: 2; margin-left: 0; } .asker-row .ask-mode + .btn { margin-left: auto; order: 2; } }
