@@ -334,6 +334,9 @@ const RESPONSE_SCHEMA = {
   required: ['reply'],
   propertyOrdering: ['reply', 'suggestions', 'recipe', 'learn', 'offerUpdate', 'shop'],
 };
+// Toggeln "Förslag": bara förslag, inget recept och ingen ren motfråga
+const IDEAS_SCHEMA = { type: 'OBJECT', properties: { reply: S_STR, suggestions: { ...RESPONSE_SCHEMA.properties.suggestions, nullable: false }, learn: S_ARR },
+  required: ['reply', 'suggestions'], propertyOrdering: ['reply', 'suggestions', 'learn'] };
 // Enkla frågor om receptet som visas: bara text (ändringar går via knappen "Uppdatera receptet")
 const LIGHT_SCHEMA = { type: 'OBJECT', properties: { reply: S_STR, offerUpdate: { type: 'BOOLEAN' }, learn: S_ARR, shop: S_SHOP }, required: ['reply'], propertyOrdering: ['reply', 'offerUpdate', 'learn', 'shop'] };
 // Receptets extradelar, hämtas i bakgrunden när receptet redan visas
@@ -809,6 +812,16 @@ async function fileToImage(file) {
 }
 
 /* ============ System-prompt ============ */
+// Toggeln på startsidan: Förslag eller Recept direkt
+const MODE_RULES = {
+  ideas: `## VALT LÄGE: FÖRSLAG (vi har valt det i appen – det gäller före allt annat)
+- Fyll ALLTID "suggestions" med förslag och sätt "recipe" till null – även om vi nämner en enda rätt (ge då den plus varianter och närliggande alternativ).
+- Ställ INGA motfrågor. Saknas info: gör rimliga antaganden utifrån inställningarna, dagläget och kokboken, och nämn dem kort i "reply".
+- "reply": högst en mening.`,
+  recipe: `## VALT LÄGE: RECEPT DIREKT (vi har valt det i appen – det gäller före allt annat)
+- Fyll "recipe" med ETT komplett recept direkt och sätt "suggestions" till null. Välj den rätt som passar oss bäst utifrån det vi skrivit, inställningarna och dagläget.
+- Ställ INGA motfrågor. Saknas info: gör rimliga antaganden och nämn dem kort i "reply".`,
+};
 function buildSystem(opts = {}) {
   const d = dayInfo();
   const mem = S.data.memory.filter(m => !m.deleted).map(m => `- ${m.text}`).join('\n') || '- (inget ännu)';
@@ -846,7 +859,7 @@ ${clockText()}
 ## DET SOM VISAS PÅ SKÄRMEN
 ${onScreen}
 
-${opts.light ? LIGHT_RULES + L('', '\n- LANGUAGE: Answer in English.') : langRule()}${opts.voice ? `
+${opts.light ? LIGHT_RULES + L('', '\n- LANGUAGE: Answer in English.') : langRule()}${opts.mode ? `\n\n${MODE_RULES[opts.mode]}` : ''}${opts.voice ? `
 
 ## SAMTAL MED RÖST
 Vi pratar med dig i köket och "reply" läses upp med röst. Svara som i ett samtal: 1–3 korta, naturliga meningar, det viktigaste först. Ingen markdown, inga listor, inga rubriker eller emojis. Skriv tal: "två deciliter", "180 grader", "ungefär fem minuter". Ställ bara en motfråga om du verkligen behöver. Ändras receptet: säg kort vad du ändrat.` : ''}`;
@@ -933,7 +946,7 @@ async function callModel(onProgress = () => {}, opts = {}) {
   if (!key) throw new Error('NOKEY');
   const lastUser = [...msgs].reverse().find(m => m.role === 'user');
   const hasLink = /https?:\/\/\S+/.test(lastUser?.text || '');
-  let schema = opts.light ? LIGHT_SCHEMA : RESPONSE_SCHEMA, useTool = hasLink;
+  let schema = opts.light ? LIGHT_SCHEMA : opts.mode === 'ideas' && !hasLink ? IDEAS_SCHEMA : RESPONSE_SCHEMA, useTool = hasLink;
   S.lastUrlFail = false; S.lastCut = false;
   let cutoffs = 0, bestPartial = '', lastFinish = '';
   const mkBody = thinking => JSON.stringify({
@@ -1256,7 +1269,7 @@ function showProgress(acc, override) {
     }
     return;
   }
-  if (S.busy === 'flow' && !override && ['home', 'suggestions'].includes(S.route.view) && /"recipe"\s*:\s*\{/.test(acc)) {
+  if (S.busy === 'flow' && !override && S.flowMode !== 'ideas' && ['home', 'suggestions'].includes(S.route.view) && /"recipe"\s*:\s*\{/.test(acc)) {
     // Ingredienslistan är klar när "steps" har börjat: öppna receptet på fliken Ingredienser direkt
     const at = acc.search(/"recipe"\s*:\s*\{/);
     if (/"steps"\s*:\s*\[/.test(acc.slice(at))) {
@@ -1313,12 +1326,17 @@ async function send(text, image, opts = {}) {
     // Ändring av receptet som visas (chatten, byten och kockens noter): låg temperatur så att resten av receptet står kvar
     const edit = !light && S.route.view === 'recipe' && !!S.current.recipe && !opts.newDish && S.current.recipe !== S.provisional && !/https?:\/\//.test(text);
     const kind = light ? 'chatt' : edit && !flow ? 'ändring' : opts.fast ? 'förslag' : 'recept';
-    const raw = await callModel(showProgress, { light, fast: light || !!opts.fast, kind, edit, voice: !flow && Talk.on() });
+    S.flowMode = opts.mode || null;
+    const raw = await callModel(showProgress, { light, fast: light || !!opts.fast, kind, edit, voice: !flow && Talk.on(), mode: opts.mode });
     const o = parseReply(raw);
     const msg = { role: 'assistant', text: o.reply || '', at: now() };
     const linkInMsg = (text.match(/https?:\/\/[^\s]+/) || [])[0];
     let recipe = normalizeRecipe(o.recipe);
     let sugg = Array.isArray(o.suggestions) && o.suggestions.length ? o.suggestions : null;
+    if (opts.mode === 'ideas' && recipe && !sugg) {  // förslagsläget: visa ändå som förslag, aldrig recept direkt
+      sugg = [{ name: recipe.title, origin: recipe.origin || '', countries: recipe.countries || [], tag: recipe.tag || dayInfo().label, time: recipe.time || '', why: recipe.intro || '', health: recipe.health?.rating }];
+      recipe = null;
+    }
     if (linkInMsg && S.lastUrlFail) {
       // Sidan gick inte att läsa – visa aldrig ett påhittat recept
       recipe = null; sugg = null;
@@ -1385,7 +1403,7 @@ async function send(text, image, opts = {}) {
       if (S.current.recipe === S.provisional) { S.current.recipe = null; go(S.current.suggestions ? 'suggestions' : 'home', { keepChat: true }); }
       S.provisional = null;
     }
-    S.busy = false; S.partialSugg = null; S.partialRecipe = null; saveChat(); renderChat(true);
+    S.busy = false; S.flowMode = null; S.partialSugg = null; S.partialRecipe = null; saveChat(); renderChat(true);
     if (Talk.on()) { const last = S.chat[S.chat.length - 1]; Talk.reply(last && last.role !== 'user' ? last.text + (last.shopped?.length ? '. ' + L('Lagt på inköpslistan: ', 'Added to the shopping list: ') + last.shopped.join(', ') : '') : ''); }
     if (S.route.view === 'home' || S.route.view === 'suggestions') renderStage();
     if (S.updating) { S.updating = null; if (S.route.view === 'recipe') keepScroll(renderStage); }
@@ -1678,6 +1696,8 @@ function renderStage() {
   bindStage();
 }
 
+function askMode() { return S.settings.askMode === 'recipe' ? 'recipe' : 'ideas'; }
+function askLabel() { return askMode() === 'recipe' ? L('Ge oss ett recept', 'Give us a recipe') : L('Ge oss förslag', 'Give us suggestions'); }
 function viewHome() {
   const d = dayInfo();
   const P = S.data.prefs;
@@ -1702,7 +1722,11 @@ function viewHome() {
           ${L('Foto', 'Photo')}
         </label>
         <span class="ask-hint" id="askHint" hidden></span>
-        <button class="btn" type="submit" id="askBtn">${L('Ge oss förslag', 'Give us suggestions')}</button>
+        <div class="seg ask-mode" id="askMode" role="group" aria-label="${L('Vad vill ni ha?', 'What do you want?')}">
+          <button type="button" data-askmode="ideas" aria-pressed="${askMode() === 'ideas'}">${L('Förslag', 'Ideas')}</button>
+          <button type="button" data-askmode="recipe" aria-pressed="${askMode() === 'recipe'}">${L('Recept direkt', 'Recipe now')}</button>
+        </div>
+        <button class="btn" type="submit" id="askBtn">${askLabel()}</button>
       </div>
     </form>
     ${hist.length || S.current.suggestions ? `<div class="recent-strip">
@@ -2874,16 +2898,25 @@ function bindStage() {
       const link = (q.match(/https?:\/\/[^\s]+/) || [])[0];
       if (link) q = L(`Renskriv receptet från länken: ${link}`, `Clean up the recipe from this link: ${link}`) + (q.replace(link, '').trim() ? L(`\nÖnskemål: `, `\nRequests: `) + q.replace(link, '').trim() : '');
       else if (q.length > 250 && q.split('\n').length > 4) q = L(`Renskriv det här receptet:\n${q}`, `Clean up this recipe:\n${q}`);
-      send(q || (img ? L('Det här har vi hemma. Ge förslag.', 'This is what we have at home. Give suggestions.') : ''), img, { flow: true, fast: !/recept på|receptet på|recipe for/i.test(q || '') });
+      const mode = link || q !== (v || '').trim() ? null : askMode();  // länk eller inklistrat recept: renskrivs som vanligt
+      const fallback = mode === 'recipe' ? L('Det här har vi hemma. Ge oss ett recept.', 'This is what we have at home. Give us a recipe.') : L('Det här har vi hemma. Ge förslag.', 'This is what we have at home. Give suggestions.');
+      send(q || (img ? fallback : ''), img, { flow: true, mode, fast: mode ? mode === 'ideas' : !/recept på|receptet på|recipe for/i.test(q || '') });
     };
     const updAsk = () => {
       const v = $('#homeInput').value, isLink = /https?:\/\/\S+/.test(v), isPaste = v.length > 250 && v.split('\n').length > 4;
-      $('#askBtn').textContent = isLink || isPaste ? L('Renskriv receptet', 'Clean up the recipe') : L('Ge oss förslag', 'Give us suggestions');
+      $('#askBtn').textContent = isLink || isPaste ? L('Renskriv receptet', 'Clean up the recipe') : askLabel();
+      $('#askMode').hidden = isLink || isPaste;
       const lh = isLink ? (() => { try { return new URL(v.match(/https?:\/\/\S+/)[0]).hostname.replace(/^www\./, ''); } catch { return L('webben', 'the web'); } })() : '';
       $('#askHint').hidden = !(isLink || isPaste);
       $('#askHint').textContent = isLink ? L(`🔗 Länk från ${lh} – receptet renskrivs troget med era portioner`, `🔗 Link from ${lh} – the recipe is cleaned up faithfully with your servings`) : isPaste ? L('📋 Recepttext – renskrivs med era portioner', '📋 Recipe text – cleaned up with your servings') : L('🔗 Klistra in en receptlänk så renskrivs receptet med era portioner', '🔗 Paste a recipe link to have it cleaned up with your servings');
     };
     $('#homeInput').addEventListener('input', updAsk);
+    $('#askMode').onclick = e => {
+      const b = e.target.closest('[data-askmode]'); if (!b) return;
+      S.settings.askMode = b.dataset.askmode; saveSettings();
+      $('#askMode').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
+      updAsk();
+    };
     $('#homeInput').onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) homeAsk.requestSubmit(); };
     $('#homeFile').onchange = async e => {
       const f = e.target.files[0]; if (!f) return;
