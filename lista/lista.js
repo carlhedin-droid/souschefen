@@ -169,20 +169,26 @@
     if (geminiKey === null) { try { const d = await fam('private').doc('keys').get(); geminiKey = (d.exists && d.data().geminiKey) || ''; } catch { geminiKey = ''; } }
     return geminiKey || settings.geminiKey || '';
   }
-  async function aiSort(raw) {
+  async function aiSort(raw, images = []) {
     const key = (await getKey()).trim(); if (!key) throw new Error('nokey');
     const lists = S.lists.map(l => ({ id: l.id, name: l.name, grocery: isGrocery(l) }));
+    const photo = images.length ? `Familjen har fotat ${images.length > 1 ? 'bilderna' : 'bilden'} nedan. Läs av varorna/ingredienserna i ${images.length > 1 ? 'dem' : 'den'}:
+- Är det en egen inköpslista (handskriven, lapp, skärmdump): ta med allt som står, även skafferivaror.
+- Är det ett recept eller en ingredienslista: ta med mängderna som de står, lägg receptets namn i "recipe" om det syns (annars "Foto"), och hoppa över det som står i skafferiet och självklarheter som salt, peppar, socker, olja, mjöl och vatten. Slå ihop samma vara som förekommer flera gånger (t.ex. i deg och fyllning).
+- Rubriker, steg, sidnummer och annat som inte är varor ignoreras. Gissa inte på oläsliga rader.
+${raw ? `Familjen skrev också: «${raw}»` : ''}` : `Text som familjen skrev: «${raw}»`;
     const prompt = `Familjens inköpslistor: ${JSON.stringify(lists)}. Listan som är öppen nu: ${S.listId}.
 Skafferiet (finns hemma, köp inte): ${S.pantry.filter(p => !isGiven(p)).join(', ') || '–'}.
-Text som familjen skrev: «${raw}»
+${photo}
 
-Dela upp texten i varor att köpa och lägg varje vara på den lista som passar butikstypen (mat på mataffärslistan, verktyg och färg på bygghandel, mediciner och plåster på apotek, vin/öl/sprit på Systembolaget, hygien och hushåll på mataffärslistan om inget annat passar). Passar ingen lista: använd listan som är öppen.
+Dela upp ${images.length ? 'det' : 'texten'} i varor att köpa och lägg varje vara på den lista som passar butikstypen (mat på mataffärslistan, verktyg och färg på bygghandel, mediciner och plåster på apotek, vin/öl/sprit på Systembolaget, hygien och hushåll på mataffärslistan om inget annat passar). Passar ingen lista: använd listan som är öppen.
 Nämns en maträtt (t.ex. "tacos fredag") lägger du in de varor man normalt behöver köpa till den rätten för en familj på fyra, med rättens namn i "recipe" (t.ex. "Tacos"). Hoppa över sådant som står i skafferiet och självklarheter som salt, peppar, socker, olja och mjöl. Dagar och andra ord som inte är varor ignoreras.
 Skriv varunamn kort på ${EN ? 'engelska' : 'svenska'} med stor begynnelsebokstav ("Köttfärs", "Tandkräm"), och mängd bara om den angavs eller behövs för rätten ("500 g", "2 st").`;
-    const body = JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.2,
+    const body = JSON.stringify({ contents: [{ role: 'user', parts: [...images.map(d => ({ inline_data: { mime_type: 'image/jpeg', data: d } })), { text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.2,
       responseSchema: { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { text: { type: 'STRING' }, qty: { type: 'STRING' }, listId: { type: 'STRING' }, recipe: { type: 'STRING' } }, required: ['text', 'listId'] } } }, required: ['items'] } } });
     let last = '';
-    for (const model of ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.6-flash']) {
+    // Foto: den större modellen först – den läser handstil och tabeller säkrare
+    for (const model of images.length ? ['gemini-3.6-flash', 'gemini-3.5-flash-lite'] : ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.6-flash']) {
       try {
         const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body });
         if (!res.ok) { last = String(res.status); continue; }
@@ -378,9 +384,53 @@ Skriv varunamn kort på ${EN ? 'engelska' : 'svenska'} med stor begynnelseboksta
         <button type="button" class="hl-check" data-buy="${esc(i.id)}" aria-label="${L(`${esc(i.text)} – handlad`, `${esc(i.text)} – bought`)}"><span class="box" aria-hidden="true"></span><span class="txt">${esc(i.text)}${grocery && i.recipe ? `<small class="src">${esc(i.recipe)}</small>` : ''}</span>${i.qty ? `<span class="qty">${esc(i.qty)}</span>` : ''}</button>
         <button type="button" class="hl-del" data-del="${esc(i.id)}" aria-label="${L(`Ta bort ${esc(i.text)}`, `Remove ${esc(i.text)}`)}">×</button></li>`;
     main.innerHTML = (open.length ? groups.map(g => `${g.name ? `<h2 class="hl-group">${esc(g.name)}</h2>` : ''}<ul class="hl-items">${g.items.map(row).join('')}</ul>`).join('')
-        : `<div class="hl-empty small"><p>${boughtToday ? L('Allt är handlat 🎉', 'All done 🎉') : (grocery ? L('Listan är tom. Skriv eller tala in ovan, välj bland Vanliga, eller tryck på "Till inköpslistan" i ett recept i Souschefen.', 'The list is empty. Type above, or tap "To shopping list" on a recipe in Souschefen.') : L('Listan är tom. Skriv eller tala in ovan.', 'The list is empty. Type or speak above.'))}</p></div>`)
+        : `<div class="hl-empty small"><p>${boughtToday ? L('Allt är handlat 🎉', 'All done 🎉') : (grocery ? L('Listan är tom. Skriv, tala in eller fota en lista ovan, välj bland Vanliga, eller tryck på "Till inköpslistan" i ett recept i Souschefen.', 'The list is empty. Type above, or tap "To shopping list" on a recipe in Souschefen.') : L('Listan är tom. Skriv, tala in eller fota en lista ovan.', 'The list is empty. Type, speak or photograph a list above.'))}</p></div>`)
       + (S.err ? `<p class="hl-err">${esc(S.err)}</p>` : '');
   }
+
+  function addSorted(items) {
+    const n = addItems(items), per = {};
+    items.forEach(x => { const l = S.lists.find(y => y.id === x.listId) || S.lists.find(y => y.id === S.listId); if (l) per[l.name] = (per[l.name] || 0) + 1; });
+    toast(L(`${n} ${n === 1 ? 'vara' : 'varor'}: `, `${n} ${n === 1 ? 'item' : 'items'}: `) + Object.entries(per).map(([k, v]) => `${v} ${L('i', 'in')} ${k}`).join(', '), 4500);
+  }
+
+  /* ---------- Fota en lista: Gemini läser av varorna och sorterar dem som fritext ---------- */
+  // Bilden krymps till max 1600 px JPEG i telefonen – snabbare uppladdning och räcker för att läsa text
+  function shrink(file) {
+    return new Promise((ok, fail) => {
+      const url = URL.createObjectURL(file), img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+        ok(c.toDataURL('image/jpeg', 0.85).split(',')[1]);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); fail(new Error('img')); };
+      img.src = url;
+    });
+  }
+  const cam = $('#camBtn'), camFile = $('#camFile');
+  cam.setAttribute('aria-label', L('Fota en lista eller ett recept', 'Photograph a list or recipe'));
+  cam.addEventListener('click', () => {
+    if (!navigator.onLine) { toast(L('Fotot kräver täckning.', 'Photos need a connection.')); return; }
+    camFile.click();
+  });
+  camFile.addEventListener('change', async () => {
+    const files = [...camFile.files].slice(0, 4); camFile.value = '';
+    if (!files.length) return;
+    const inp = $('#addInput'), raw = inp.value.trim(); inp.value = '';
+    cam.classList.add('on'); cam.disabled = true;
+    toast(L('Läser av fotot…', 'Reading the photo…'), 30000);
+    try {
+      const items = await aiSort(raw, await Promise.all(files.map(shrink)));
+      addSorted(items);
+    } catch (err) {
+      if (raw) inp.value = raw;
+      toast(err.message === 'nokey' ? L('Lägg in en Gemini-nyckel i Souschefen först.', 'Add a Gemini key in Souschefen first.')
+        : err.message === 'empty' ? L('Hittade inga varor i fotot – försök igen närmare och med bra ljus.', 'No items found in the photo – try closer and in good light.')
+        : L('Kunde inte läsa fotot – försök igen.', 'Could not read the photo – try again.'), 4500);
+    } finally { cam.classList.remove('on'); cam.disabled = false; }
+  });
 
   /* ---------- Händelser ---------- */
   $('#addForm').addEventListener('submit', async e => {
@@ -392,9 +442,7 @@ Skriv varunamn kort på ${EN ? 'engelska' : 'svenska'} med stor begynnelseboksta
     if ((spoken || looksFree(raw)) && navigator.onLine) {
       toast(L('Sorterar…', 'Sorting…'), 20000);
       try {
-        const items = await aiSort(raw), n = addItems(items), per = {};
-        items.forEach(x => { const l = S.lists.find(y => y.id === x.listId) || S.lists.find(y => y.id === S.listId); if (l) per[l.name] = (per[l.name] || 0) + 1; });
-        toast(L(`${n} ${n === 1 ? 'vara' : 'varor'}: `, `${n} ${n === 1 ? 'item' : 'items'}: `) + Object.entries(per).map(([k, v]) => `${v} ${L('i', 'in')} ${k}`).join(', '), 4500);
+        addSorted(await aiSort(raw));
         return;
       } catch (err) {
         toast(err.message === 'nokey' ? L('Ingen Gemini-nyckel – lade till som vanligt.', 'No Gemini key – added as usual.') : L('Kunde inte sortera – lade till som vanligt.', 'Could not sort – added as usual.'), 3500);

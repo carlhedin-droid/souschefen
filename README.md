@@ -22,6 +22,7 @@ Familjens souschef, kokbok och inköpslista som webbapp för dator, mobil och pl
 - **Från receptet:** mängder följer portionerna och summeras (200 g + 300 g = 500 g). Det som finns i skafferiet hamnar under "Har ni troligen hemma".
 - **Flera listor** (Mat, Bygghandel, Apotek …) som hela familjen bockar av i realtid. Mataffärslistor sorteras i butiksordning med frysvaror sist.
 - **Mataffärsflikar:** Listan · Vanliga (ett tryck lägger till, lärs från tre månaders inköp) · Skafferiet (fyll på det som är slut) · Recept (stryk ett recept, bara dess del av mängden).
+- **Fota en lista:** kameraknappen läser av en handskriven lapp, skärmdump eller ett recepts ingredienslista (upp till 4 bilder) och lägger varorna på rätt lista i butiksordning. Från recept tas mängderna med och skafferivaror hoppas över.
 - **Tala in eller skriv fritt:** "tacos fredag + kaffe" delas upp i varor på rätt listor av Gemini.
 - **I butiken:** handlat försvinner (med Ångra), skärmen hålls tänd och listan fungerar utan täckning.
 
