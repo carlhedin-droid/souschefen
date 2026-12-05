@@ -107,6 +107,7 @@ body.hl-body { overflow: auto; height: auto; min-height: 100%; }
 /* Tala in */
 .hl-mic { flex: none; width: 50px; min-height: 50px; border-radius: 50%; border: 1.5px solid var(--line); background: var(--surface); color: var(--ink); display: grid; place-items: center; padding: 0; }
 .hl-mic[hidden] { display: none; }
+.hl-mic:disabled { opacity: .7; }
 .hl-mic.on { background: var(--sambal); border-color: var(--sambal); color: #fff; animation: hl-pulse 1.2s ease-in-out infinite; }
 @keyframes hl-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--sambal) 45%, transparent); } 50% { box-shadow: 0 0 0 10px transparent; } }
 
