@@ -806,11 +806,13 @@ a.howto { text-decoration: none; color: var(--ink); }
 
 /* ============ Receptets huvud: bokmärke + lyssna-kort (nov 2026) ============ */
 .r-head { padding-right: 0; }
-.r-head .r-origin { min-height: 40px; display: flex; align-items: center; gap: 6px; padding-right: 96px; margin-bottom: 2px; }
+.r-head .r-origin { min-height: 40px; display: flex; align-items: center; gap: 6px; padding-right: 168px; margin-bottom: 2px; }
 .r-corner { position: absolute; top: -4px; right: -8px; display: flex; gap: 2px; }
 .r-corner .r-close { position: static; }
 .r-save svg { width: 22px; height: 22px; fill: none; }
 .r-save.on { color: var(--pandan); }
+.r-corner .r-share, .r-corner .r-print { width: 38px; }
+.r-share svg, .r-print svg { width: 20px; height: 20px; }
 .r-save.on svg { fill: currentColor; }
 .r-save.dirty { position: relative; }
 .r-save.dirty::after { content: ""; position: absolute; top: 9px; right: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--kunyit); box-shadow: 0 0 0 2px var(--bg); }
@@ -887,8 +889,8 @@ a.howto { text-decoration: none; color: var(--ink); }
 
 /* Laptop/liggande: kompakt receptshuvud så att steg och ingredienser får höjden */
 .stage.split .r-head { margin-bottom: 10px; }
-.stage.split .r-head .r-origin { min-height: 0; margin: 0; font-size: 13px; padding-right: 96px; }
-.stage.split .r-head h1 { margin: 0; padding-right: 96px; line-height: 1.15; }
+.stage.split .r-head .r-origin { min-height: 0; margin: 0; font-size: 13px; padding-right: 168px; }
+.stage.split .r-head h1 { margin: 0; padding-right: 168px; line-height: 1.15; }
 .stage.split .r-meta { margin-top: 4px; }
 .stage.split .overview { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; margin: 6px 0 0; max-width: none; font-size: 15px; }
 .stage.split .overview .ov-time { margin: 0; color: var(--muted); }
@@ -1007,7 +1009,7 @@ a.howto { text-decoration: none; color: var(--ink); }
   .stage.split .rtabs { margin-bottom: 6px; }
   .stage.split .rtab-go, .stage.split .rtab-x { min-height: 30px; padding-top: 4px; padding-bottom: 4px; font-size: 13px; }
   .stage.split .recipe { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); column-gap: 14px; }
-  .stage.split .r-head { grid-column: 1; grid-row: 1; margin-bottom: 8px; min-width: 0; padding-right: 92px; }
+  .stage.split .r-head { grid-column: 1; grid-row: 1; margin-bottom: 8px; min-width: 0; padding-right: 164px; }
   .stage.split .r-corner { top: -4px; }
   .stage.split .r-jump { grid-column: 2; grid-row: 1; align-self: start; margin: 0 0 8px; flex-wrap: nowrap; }
   .stage.split .r-jump button { min-height: 32px; padding: 0 14px; font-size: 14px; }

@@ -1823,6 +1823,8 @@ function viewRecipe() {
   <header class="r-head">
     <div class="r-corner">
       ${S.provisional === r ? '' : `<button class="icon-btn r-save${saved ? ' on' : ''}${S.current.dirty ? ' dirty' : ''}" ${!saved || S.current.dirty ? 'data-save' : 'data-rtab="more"'} aria-label="${!saved ? L('Spara i kokboken', 'Save to cookbook') : S.current.dirty ? L('Spara ändringarna', 'Save changes') : L('Sparad i kokboken – visa anteckningar', 'Saved – show notes')}" title="${!saved ? L('Spara i kokboken', 'Save to cookbook') : S.current.dirty ? L('Spara ändringarna', 'Save changes') : L('Sparad i kokboken', 'Saved in cookbook')}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3.5h11a1 1 0 0 1 1 1v16l-6.5-4.2-6.5 4.2v-16a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>`}
+      ${S.provisional === r ? '' : `<button class="icon-btn r-share" data-share aria-label="${L('Dela receptet med en länk', 'Share the recipe with a link')}" title="${L('Dela', 'Share')}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5.5" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="6" cy="12" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="18.5" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.2 10.8l7.6-4.1M8.2 13.2l7.6 4.1" stroke="currentColor" stroke-width="2"/></svg></button>
+      <button class="icon-btn r-print" data-print aria-label="${L('Skriv ut receptet', 'Print the recipe')}" title="${L('Skriv ut', 'Print')}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V3.5h10V9M7 17H4.5V10a1 1 0 0 1 1-1h13a1 1 0 0 1 1 1v7H17" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M7 14h10v6.5H7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>`}
       <button class="icon-btn r-close" data-go="${back}" aria-label="${L('Stäng receptet', 'Close the recipe')}" title="${L('Stäng', 'Close')}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
     </div>
     <div class="r-origin origin">${r.origin || r.countries ? `${flags(r)}<span>${esc(r.origin || '')}</span>` : ''}</div>
@@ -3055,6 +3057,8 @@ $('#stage').addEventListener('click', async e => {
   const step = t.closest('[data-step]');
   if (step && !t.closest('button') && !t.closest('.note-pop')) { const n = +step.dataset.step; S.activeStep = S.activeStep === n ? null : n; if (!S.cookStart) S.cookStart = Date.now(); refreshSteps(); saveSession(); return; }
   if (t.closest('[data-save]')) { saveRecipe(); return; }
+  if (t.closest('[data-share]')) { shareRecipe(); return; }
+  if (t.closest('[data-print]')) { printRecipe(); return; }
   if (t.closest('[data-cooked]')) { const r = savedRecipe(); r.cooked = [...(r.cooked || []), now()]; touch(r); saveData(); toast(L('Antecknat! Sätt gärna betyg och skriv vad som blev bra.', 'Noted! Add a rating and write what went well.')); renderStage(); const n = $('#notes'); if (n) n.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
   const rate = t.closest('[data-rate]');
   if (rate) { const r = savedRecipe(); r.rating = r.rating === +rate.dataset.rate ? 0 : +rate.dataset.rate; touch(r); saveData(); const sc = $('#stage').scrollTop; renderStage(); $('#stage').scrollTop = sc; return; }
@@ -3179,6 +3183,55 @@ function saveRecipe() {
     toast(L('Sparad i kokboken', 'Saved to the cookbook'));
   }
   S.current.dirty = false; saveData(); saveCurrent(); renderStage();
+}
+
+/* ============ Dela och skriva ut ============ */
+// Receptet som det ser ut just nu: valda portioner och eventuella byten
+function recipeAsShown() {
+  const r = S.current.recipe; if (!r) return null;
+  const n = portionsFor(r), f = n / (r.servings || 4);
+  return { ...r, servings: n, ingredients: r.ingredients.map(i => ({ ...i, amount: scaleAmount(i.amount, f) })), steps: r.steps.map(x => ({ ...x, text: scaleStepText(x.text, f) })) };
+}
+async function shareRecipe() {
+  const r = recipeAsShown(); if (!r || !window.Recept) return;
+  let link;
+  try { link = new URL('recept/', location.href).href + '#' + await Recept.encode(r); }
+  catch { toast(L('Receptet gick inte att dela', 'The recipe could not be shared')); return; }
+  if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+    try { await navigator.share({ title: r.title, text: L(`${r.title} – recept från Souschefen`, `${r.title} – recipe from Souschefen`), url: link }); return; }
+    catch (e) { if (e?.name === 'AbortError') return; }
+  }
+  try { await navigator.clipboard.writeText(link); toast(L('Länken till receptet är kopierad', 'The recipe link is copied')); }
+  catch { prompt(L('Kopiera länken:', 'Copy the link:'), link); }
+}
+function printRecipe() {
+  const r = recipeAsShown(); if (!r || !window.Recept) return;
+  let area = document.getElementById('printArea');
+  if (!area) { area = document.createElement('div'); area.id = 'printArea'; document.body.appendChild(area); }
+  area.innerHTML = Recept.html(r, { lang: S.settings.lang, portions: r.servings });
+  document.body.classList.add('printing');
+  const done = () => { document.body.classList.remove('printing'); window.removeEventListener('afterprint', done); };
+  window.addEventListener('afterprint', done);
+  setTimeout(() => window.print(), 50);
+}
+// Öppna ett recept som någon delat (souschefen.pages.dev/#recept=…). Det sparas inte förrän man trycker Spara.
+async function readRecipeLink() {
+  const m = location.hash.match(/#recept=(.+)$/);
+  if (!m || !window.Recept) return false;
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    const r = normalizeRecipe(await Recept.decode(m[1]));
+    if (!r) throw new Error('bad');
+    const same = S.data.recipes.find(x => recipeKey(x) === recipeKey(r));
+    S.current.recipe = r; S.current.recipeSavedId = null; S.current.dirty = false;
+    S.checked = {}; S.doneSteps = {}; S.activeStep = null; S.portions = null;
+    newSession(); S.chat = []; saveChat(); saveCurrent();
+    LS.set('fk.lastView', 'recipe');
+    if (S.settings.onboarded && S.route?.view !== 'login') go('recipe');
+    toast(same ? L('Delat recept öppnat – det finns redan en rätt med samma namn i kokboken', 'Shared recipe opened – there is already a dish with the same name in the cookbook')
+      : L('Delat recept öppnat – spara det om du vill ha det i kokboken', 'Shared recipe opened – save it to keep it in the cookbook'), 4000);
+    return true;
+  } catch { toast(L('Det delade receptet gick inte att läsa', 'The shared recipe could not be read')); return false; }
 }
 
 function prefsChanged(quiet) {
@@ -3450,3 +3503,5 @@ if (window.Cloud?.configured()) { Cloud.init(); go(Cloud.signedInHint() ? startV
 else go(startView());
 renderChat(true);
 syncNow();
+readRecipeLink();
+window.addEventListener('hashchange', () => { if (/^#recept=/.test(location.hash)) readRecipeLink(); });
