@@ -1,0 +1,41 @@
+/* Utskrifts- och delningsvy för ett recept (recept.js). Används i appen vid utskrift och på /recept/. */
+.pr { max-width: 860px; margin: 0 auto; color: var(--ink, #17251E); font-family: var(--font-body, system-ui, sans-serif); line-height: 1.45; }
+.pr h1 { font-family: var(--font-display, system-ui, sans-serif); font-size: 2rem; line-height: 1.1; margin: 0 0 .3rem; }
+.pr h2 { font-family: var(--font-display, system-ui, sans-serif); font-size: 1.15rem; margin: 0 0 .5rem; color: var(--pandan, #2E6A4C); }
+.pr h3 { font-size: .95rem; margin: .8rem 0 .25rem; }
+.pr-origin { margin: 0; font-size: .85rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted, #55665C); }
+.pr-meta { margin: 0 0 .6rem; color: var(--muted, #55665C); font-size: .95rem; }
+.pr-meta a { color: inherit; }
+.pr-intro { margin: .4rem 0; }
+.pr-ahead { margin: .4rem 0; padding: .5rem .7rem; border-left: 4px solid var(--kunyit, #E4AC2E); background: var(--kunyit-soft, #F7E3AE); border-radius: 4px; }
+.pr-body { display: grid; grid-template-columns: minmax(200px, 1fr) 2fr; gap: 1.6rem; margin-top: 1.1rem; }
+.pr ul, .pr ol { margin: 0; padding-left: 1.2rem; }
+.pr-ing ul { list-style: none; padding: 0; }
+.pr-ing li { display: grid; grid-template-columns: 5.5em 1fr; gap: .5em; padding: .22rem 0; border-bottom: 1px solid var(--line, #C6D3C9); }
+.pr-amt { font-weight: 700; }
+.pr-ing em, .pr-steps em { color: var(--muted, #55665C); font-style: italic; }
+.pr-steps li { margin-bottom: .65rem; padding-left: .2rem; }
+.pr-st { display: block; }
+.pr sup { color: var(--pandan, #2E6A4C); font-weight: 700; font-size: .7em; }
+.pr-notes, .pr-extra { margin-top: 1.3rem; }
+.pr-notes li { margin-bottom: .45rem; }
+.pr-extra { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 1.2rem; }
+.pr-extra li { margin-bottom: .3rem; }
+.pr-foot { margin-top: 1.6rem; padding-top: .5rem; border-top: 1px solid var(--line, #C6D3C9); font-size: .8rem; color: var(--muted, #55665C); }
+@media (max-width: 640px) { .pr-body { grid-template-columns: 1fr; } .pr h1 { font-size: 1.6rem; } }
+
+/* I appen: utskriftsytan syns bara vid utskrift */
+#printArea { display: none; }
+@media print {
+  @page { size: A4; margin: 14mm 14mm 16mm; }
+  html, body { background: #fff !important; }
+  body.printing > *:not(#printArea) { display: none !important; }
+  body.printing #printArea { display: block; }
+  .pr { --ink: #000; --muted: #444; --line: #bbb; --pandan: #1f4d36; --kunyit-soft: #f5ecd2; color: #000; font-size: 10.5pt; max-width: none; }
+  .pr h1 { font-size: 20pt; }
+  .pr h2 { font-size: 12pt; break-after: avoid; }
+  .pr-body { grid-template-columns: 34% 1fr; gap: 7mm; }
+  .pr li { break-inside: avoid; }
+  .pr a { text-decoration: none; }
+  .share-bar { display: none !important; }
+}

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Recept – Souschefen</title>
+<meta name="description" content="Ett recept delat från Souschefen">
+<meta name="theme-color" content="#2E6A4C">
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../styles.css?v=86">
+<link rel="stylesheet" href="../recept.css?v=1">
+<style>
+  body.share-page { background: var(--bg); margin: 0; }
+  .share-bar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
+  .share-bar .brand-s { font-family: var(--font-display); font-weight: 800; color: var(--pandan); margin-right: auto; text-decoration: none; }
+  .share-bar button, .share-bar a.btnish { font: inherit; font-weight: 700; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; text-decoration: none; }
+  .share-bar .primary { background: var(--pandan); color: var(--pandan-ink); border-color: var(--pandan); }
+  .share-main { padding: 22px 18px 60px; }
+  .share-main .pr { background: var(--surface); padding: 26px 28px; border-radius: var(--r-lg); box-shadow: var(--shadow); }
+  .share-err { max-width: 560px; margin: 60px auto; text-align: center; }
+  @media print { .share-main { padding: 0; } .share-main .pr { background: none; padding: 0; box-shadow: none; border-radius: 0; } }
+</style>
+</head>
+<body class="share-page">
+<div class="share-bar">
+  <a class="brand-s" href="../">Souschefen</a>
+  <button type="button" id="print">Skriv ut</button>
+  <button type="button" id="copy">Kopiera länk</button>
+  <a class="btnish primary" id="open" href="../">Öppna i Souschefen</a>
+</div>
+<main class="share-main" id="main"><p class="share-err">Laddar receptet…</p></main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="../recept.js?v=1"></script>
+<script>
+(async () => {
+  const main = document.getElementById('main');
+  const toast = m => { const t = document.getElementById('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2400); };
+  const data = location.hash.slice(1);
+  try {
+    if (!data) throw new Error('empty');
+    const r = await Recept.decode(data);
+    document.title = r.title + ' – Souschefen';
+    main.innerHTML = Recept.html(r);
+    document.getElementById('open').href = '../#recept=' + data;
+  } catch {
+    main.innerHTML = '<div class="share-err"><h1>Receptet gick inte att läsa</h1><p>Länken verkar ha klippts av. Be avsändaren dela den igen.</p></div>';
+    ['print', 'copy'].forEach(id => document.getElementById(id).hidden = true);
+  }
+  document.getElementById('print').onclick = () => window.print();
+  document.getElementById('copy').onclick = async () => {
+    try { await navigator.clipboard.writeText(location.href); toast('Länken är kopierad'); } catch { prompt('Kopiera länken:', location.href); }
+  };
+  if (new URLSearchParams(location.search).has('print')) setTimeout(() => window.print(), 400);
+})();
+</script>
+</body>
+</html>
